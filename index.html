@@ -1592,7 +1592,7 @@ function viewMap() {
   let W = 0, Hh = 0, dpr = 1, kmin = 0.3, C = {};
   const KMAX = 9, v = { x: 0, y: 0, k: 1 };
   let sel = null, hover = null, dirty = true, anim = null, zoomTo = null, glide = null;
-  let base = "own", want = "sat", gLive = null, gPend = null, gSeq = 0, gTimer = 0, gWait = 0, wheelAcc = 0;
+  let base = "own", want = "sat", gLive = null, gPend = null, gSeq = 0, gTimer = 0, gWait = 0, wheelAcc = 0, gReach = 0, gAdopt = null;
   const gMode = () => base !== "own";
   const narrow = () => window.innerWidth <= 700;
   const stats = window.__mapStats = { frames: 0, ms: 0, worst: 0, builds: 0 };
@@ -1974,8 +1974,18 @@ function viewMap() {
     stage.classList.toggle("is-g", !!gLive);
     root.classList.toggle("is-g", !!gLive);
   }
+  function probe() {
+    if (gReach === 1 || gReach === 2) { return; }
+    gReach = 2;
+    const im = new Image();
+    im.referrerPolicy = "no-referrer";
+    im.onload = () => { gReach = 1; if (gAdopt) { const go = gAdopt; gAdopt = null; go(); } };
+    im.onerror = () => { gReach = -1; gAdopt = null; if (gMode()) { gOff(true); } };
+    im.src = "https://www.google.com/favicon.ico";
+  }
   function gOff(note) {
     base = "own";
+    gAdopt = null;
     gLive = gPend = null;
     gSeq += 1;
     window.clearTimeout(gWait);
@@ -1999,16 +2009,20 @@ function viewMap() {
     f.el.onload = () => {
       if (gSeq !== seq || !gMode()) { return; }
       window.setTimeout(() => {
-        if (gSeq !== seq || !gMode()) { return; }
-        window.clearTimeout(gWait);
-        frames.forEach((x) => x.el.classList.toggle("is-live", x === f));
-        gLive = f;
-        gPend = null;
-        $("mp-say").hidden = true;
-        bases();
-        dirty = true;
+        const adopt = () => {
+          if (gSeq !== seq || !gMode()) { return; }
+          window.clearTimeout(gWait);
+          frames.forEach((x) => x.el.classList.toggle("is-live", x === f));
+          gLive = f;
+          gPend = null;
+          $("mp-say").hidden = true;
+          bases();
+          dirty = true;
+        };
+        if (gReach === 1) { adopt(); } else { gAdopt = adopt; }
       }, first ? 900 : 650);
     };
+    probe();
     window.clearTimeout(gWait);
     if (first) { gWait = window.setTimeout(() => { if (gSeq === seq && !gLive) { say("Google 地圖還沒載好,先用街道圖;載好會自動換上"); } }, 20000); }
     f.el.src = "https://www.google.com/maps?ll=" + ll[0].toFixed(6) + "," + ll[1].toFixed(6) + "&z=" + z + "&t=" + (base === "sat" ? "k" : "m") + "&hl=zh-TW&output=embed";
@@ -2029,6 +2043,7 @@ function viewMap() {
     if (gLive && gLive.t !== next) { gLive.el.classList.remove("is-live"); gLive = null; }
     base = next;
     gPend = null;
+    if (gReach === -1) { gReach = 0; }
     bases();
     clamp(v);
     dirty = true;
