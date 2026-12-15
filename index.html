@@ -83,7 +83,7 @@ button{font:inherit;color:inherit}
 #mp-cv.is-hit{cursor:pointer}
 #mp-cv:focus-visible{outline:2px solid var(--accent);outline-offset:-3px}
 .mp-marks{position:absolute;inset:0;pointer-events:none;overflow:hidden}
-.mk{position:absolute;left:0;top:0;display:flex;align-items:flex-end;gap:6px;padding:0;border:0;background:none;pointer-events:auto;cursor:pointer;text-align:left;will-change:transform}
+.mk{position:absolute;left:0;top:0;touch-action:none;-webkit-user-select:none;user-select:none;display:flex;align-items:flex-end;gap:6px;padding:0;border:0;background:none;pointer-events:auto;cursor:pointer;text-align:left;will-change:transform}
 .mk-pin{flex:none;width:30px;height:40px;filter:drop-shadow(0 2px 3px rgba(20,22,40,.35));transform-origin:50% 100%;transition:transform .18s ease}
 .mk-pin .p-body{fill:var(--accent)}
 .mk-pin .p-ring{fill:var(--card)}
@@ -2052,18 +2052,21 @@ function viewMap() {
   window.addEventListener("offline", () => { if (gMode()) { gOff(true); } });
   window.addEventListener("online", () => { if (want !== "own" && !gMode()) { setBase(want); } });
   $("mp-bases").addEventListener("click", (e) => { const b = e.target.closest("button"); if (b) { setBase(b.getAttribute("data-base")); } });
-  cv.addEventListener("pointerdown", (e) => {
-    cv.setPointerCapture(e.pointerId);
+  const tag = (e) => (e.target === cv ? cv : e.target.closest ? e.target.closest(".mk") : null);
+  stage.addEventListener("pointerdown", (e) => {
+    const on = tag(e);
+    if (!on || (e.pointerType === "mouse" && e.button !== 0)) { return; }
+    try { stage.setPointerCapture(e.pointerId); } catch (err) {   }
     const p = local(e);
     pts.set(e.pointerId, p);
     anim = zoomTo = glide = null;
-    if (pts.size === 1) { down = { x: p[0], y: p[1], t: performance.now(), moved: 0, vx: 0, vy: 0, lt: performance.now() }; cv.classList.add("is-drag"); }
+    if (pts.size === 1) { down = { x: p[0], y: p[1], t: performance.now(), moved: 0, vx: 0, vy: 0, lt: performance.now(), mk: on === cv ? null : on }; cv.classList.add("is-drag"); }
     if (pts.size === 2) { const [a, b] = Array.from(pts.values()); pinch = { d: Math.hypot(a[0] - b[0], a[1] - b[1]), k: v.k }; down = null; }
   });
-  cv.addEventListener("pointermove", (e) => {
+  stage.addEventListener("pointermove", (e) => {
     const p = local(e);
     if (!pts.has(e.pointerId)) {
-      const hp = hit(p[0], p[1]);
+      const hp = e.target === cv ? hit(p[0], p[1]) : null;
       if (hp !== hover) { hover = hp; cv.classList.toggle("is-hit", !!hp); dirty = true; }
       return;
     }
@@ -2097,17 +2100,18 @@ function viewMap() {
     cv.classList.remove("is-drag");
     if (!down || !p) { down = null; return; }
     const now = performance.now(), tap = down.moved < 6 && now - down.t < 500;
-    if (tap) {
+    if (tap && down.mk) { down.mk.click(); } else if (tap) {
       const hp = hit(p[0], p[1]);
       if (hp) { pick(hp, false); } else if (now - lastTap < 320) { zoomAt(p[0], p[1], 2); }
       lastTap = now;
     } else if (now - down.lt < 60 && Math.abs(down.vx) + Math.abs(down.vy) > 2 && !still) { glide = { vx: down.vx, vy: down.vy }; }
     down = null;
   };
-  cv.addEventListener("pointerup", up);
-  cv.addEventListener("pointercancel", up);
+  stage.addEventListener("pointerup", up);
+  stage.addEventListener("pointercancel", up);
   cv.addEventListener("pointerleave", () => { if (hover) { hover = null; cv.classList.remove("is-hit"); dirty = true; } });
-  cv.addEventListener("wheel", (e) => {
+  stage.addEventListener("wheel", (e) => {
+    if (!tag(e)) { return; }
     e.preventDefault();
     const p = local(e), unit = e.deltaMode === 1 ? 32 : 1;
     if (gMode()) {
