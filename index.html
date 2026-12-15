@@ -177,6 +177,8 @@ button{font:inherit;color:inherit}
 .plan .pl-room{fill:var(--accent-tint);stroke:var(--accent);stroke-width:.7;cursor:pointer}
 .plan .pl-room:hover,.plan .pl-room.is-on{fill:var(--accent)}
 .plan text{font-family:var(--font);font-size:3.4px;font-weight:600;fill:var(--ink);text-anchor:middle;pointer-events:none}
+.plan .pl-s{text-anchor:start}
+.plan .pl-e{text-anchor:end}
 .plan .pl-cap{font-size:2.8px;font-weight:400;fill:var(--muted);text-anchor:start}
 .rows{display:grid;gap:8px}
 .row{display:grid;grid-template-columns:40px minmax(0,1fr) auto;gap:2px 12px;align-items:center;width:100%;padding:12px 14px;border:1px solid var(--border);border-radius:14px;background:var(--card);cursor:pointer;text-align:left;text-decoration:none;color:inherit}
@@ -231,9 +233,10 @@ button{font:inherit;color:inherit}
   .mp-side{top:112px;right:10px}
   .mp-zoom{display:none}
   .mp-foot{left:0;justify-content:space-between;border-radius:0;font-size:10.5px;padding:3px 8px;gap:0 10px}
-  .mp-stage.is-g .mp-foot{left:auto;right:4px;bottom:56px;justify-content:flex-end}
+  .mp-stage.is-g .mp-foot{left:auto;right:52px;bottom:58px;justify-content:flex-end}
   .mp-stage.is-g .mp-base{left:6px;bottom:10px}
-  .mp-gopen,.mp.has-card .mp-gopen{left:auto;right:8px;top:auto;bottom:84px;height:32px;min-width:0;border-radius:16px;font-size:12px;padding:0 12px}
+  .mp-stage.is-g .mp-zoom{display:grid;right:6px;bottom:20px}
+  .mp-gopen,.mp.has-card .mp-gopen{left:auto;right:52px;top:auto;bottom:86px;height:32px;min-width:0;border-radius:16px;font-size:12px;padding:0 12px}
   .mp-chips{max-width:none;width:auto}
   .mp-scale{display:none}
   .mp-base{left:8px;bottom:30px}
@@ -1624,7 +1627,7 @@ function viewMap() {
     if (Math.abs(r.width - W) < 0.5 && Math.abs(r.height - Hh) < 0.5 && cv.width) { return; }
     W = Math.max(1, r.width);
     Hh = Math.max(1, r.height);
-    dpr = Math.min(2.5, window.devicePixelRatio || 1);
+    dpr = Math.min(2, window.devicePixelRatio || 1);
     [cv, cvB].forEach((c) => { c.width = Math.round(W * dpr); c.height = Math.round(Hh * dpr); });
     mk.concat([both]).forEach((m) => { m.w = 0; });
     kmin = Math.max(W / (BOX[2] - BOX[0]), Hh / (BOX[3] - BOX[1]));
@@ -1788,7 +1791,7 @@ function viewMap() {
         world();
       }
       ctx.fillStyle = sat ? (sel === p ? "rgba(140,128,255,.5)" : "rgba(140,128,255,.3)") : sel === p ? C["ours-edge"] : C.ours;
-      ctx.globalAlpha = sat ? 1 : sel === p ? 0.9 : flat ? 0.75 : 1;
+      ctx.globalAlpha = sat ? 1 : flat ? (sel === p ? 0.5 : 0.7) : sel === p ? 0.9 : 1;
       ctx.fill(p.path);
       ctx.globalAlpha = 1;
       if (sat) { ctx.strokeStyle = "rgba(40,32,120,.85)"; ctx.lineWidth = (sel === p || hover === p ? 6 : 4.6) / k; ctx.stroke(p.path); }
@@ -2090,7 +2093,7 @@ function viewMap() {
     f.rooms.forEach((r) => {
       const [x, y] = r.at;
       g.append(h("rect", { class: "pl-room", x: x - 5.5, y: y - 4, width: 11, height: 8, rx: 1.4, tabindex: 0, role: "button", "aria-label": r.name.zh, on: { click: () => onRoom(r), keydown: (e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); onRoom(r); } } } }),
-        h("text", { x: Math.max(14, Math.min(w - 14, x)), y: y + (y > hgt / 2 ? -6 : 8.6) }, r.name.zh));
+        h("text", { class: x < 18 ? "pl-s" : x > w - 18 ? "pl-e" : null, x: x < 18 ? x - 5.5 : x > w - 18 ? x + 5.5 : x, y: y + (y > hgt / 2 ? -6 : 8.6) }, r.name.zh));
     });
     g.append(h("text", { class: "pl-cap", x: 0, y: hgt + 6.5 }, "示意圖,不是實際平面"));
     return g;
