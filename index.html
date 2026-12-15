@@ -1551,12 +1551,22 @@ function viewMap() {
   const areas = BASE.areas.map(([kind, name, pts, holes]) => { const p = unpack(pts), path = new Path2D(); trace(path, p, true); (holes || []).forEach((q) => trace(path, unpack(q), true)); return { kind: kind, name: name || "", path: path, box: bbox(p), c: centroid(p) }; });
   const ROAD = { path: [0, 1.6], footway: [0, 1.6], track: [0, 2.4], cycleway: [0, 1.6], service: [1, 4], residential: [2, 6.5], unclassified: [2, 6.5], tertiary: [3, 8.5], secondary: [4, 10.5], primary: [5, 13] };
   const MINPX = [0, 0.7, 1.1, 1.8, 2.6, 3.2];
-  const roadPath = [0, 1, 2, 3, 4, 5].map(() => new Path2D());
-  const roads = BASE.roads.map(([cls, name, pts]) => { const p = unpack(pts), g = ROAD[cls][0]; trace(roadPath[g], p, false); return { g: g, name: name || "", pts: p, box: bbox(p) }; });
+  const CELL = 320;
+  const put = (grid, p, close) => {
+    const b = bbox(p), key = Math.floor((b[0] + b[2]) / 2 / CELL) + "," + Math.floor((b[1] + b[3]) / 2 / CELL);
+    let c = grid.get(key);
+    if (!c) { c = { path: new Path2D(), box: b.slice() }; grid.set(key, c); } else { c.box = [Math.min(c.box[0], b[0]), Math.min(c.box[1], b[1]), Math.max(c.box[2], b[2]), Math.max(c.box[3], b[3])]; }
+    trace(c.path, p, close);
+    return b;
+  };
+  const roadGrid = [0, 1, 2, 3, 4, 5].map(() => new Map());
+  const roads = BASE.roads.map(([cls, name, pts]) => { const p = unpack(pts), g = ROAD[cls][0]; return { g: g, name: name || "", pts: p, box: put(roadGrid[g], p, false) }; });
+  const roadPath = roadGrid.map((g) => Array.from(g.values()));
   const waterPath = { river: new Path2D(), stream: new Path2D() };
   const waters = BASE.water.map(([cls, name, pts]) => { const p = unpack(pts); trace(waterPath[cls] || waterPath.stream, p, false); return { g: 9, name: name || "", pts: p, box: bbox(p) }; });
-  const bldPath = new Path2D(), pois = [];
-  BASE.blds.forEach(([name, pts]) => { const p = unpack(pts); trace(bldPath, p, true); if (name) { pois.push({ name: name, c: centroid(p) }); } });
+  const bldGrid = new Map(), pois = [];
+  BASE.blds.forEach(([name, pts]) => { const p = unpack(pts); put(bldGrid, p, true); if (name) { pois.push({ name: name, c: centroid(p) }); } });
+  const bldPath = Array.from(bldGrid.values());
   const groundPath = new Path2D();
   (BASE.ground || []).forEach((g) => trace(groundPath, unpack(g), true));
   const ICON = {
@@ -1585,7 +1595,7 @@ function viewMap() {
   let base = "own", want = "sat", gLive = null, gPend = null, gSeq = 0, gTimer = 0, gWait = 0, wheelAcc = 0;
   const gMode = () => base !== "own";
   const narrow = () => window.innerWidth <= 700;
-  const stats = window.__mapStats = { frames: 0, ms: 0, worst: 0 };
+  const stats = window.__mapStats = { frames: 0, ms: 0, worst: 0, builds: 0 };
   const pad = () => (narrow() ? { l: 24, t: sel ? 70 : 120, r: 24, b: 70 } : { l: 60, t: sel ? 60 : 110, r: 90, b: 80 });
   const clamp = (s) => {
     if (gMode()) {
@@ -1682,6 +1692,16 @@ function viewMap() {
     ctx.strokeStyle = C.halo;
     ctx.lineWidth = 3;
     ctx.fillStyle = color;
+    const turn = Math.abs(Math.atan2(Math.sin(p1[2] - p0[2]), Math.cos(p1[2] - p0[2]))), bow = Math.hypot(mid[0] - (p0[0] + p1[0]) / 2, mid[1] - (p0[1] + p1[1]) / 2);
+    if (turn < 0.1 && bow < 1.5) {
+      ctx.save();
+      ctx.translate(mid[0], mid[1]);
+      ctx.rotate(Math.atan2(p1[1] - p0[1], p1[0] - p0[0]) + (rev ? Math.PI : 0));
+      ctx.strokeText(text, 0, 0);
+      ctx.fillText(text, 0, 0);
+      ctx.restore();
+      return;
+    }
     let s = rev ? s0 + w : s0;
     for (const ch of text) {
       const cw = ctx.measureText(ch).width, p = at(rev ? s - cw / 2 : s + cw / 2);
@@ -1694,16 +1714,49 @@ function viewMap() {
       s += rev ? -cw : cw;
     }
   }
-  function render() {
-    const t0 = performance.now(), k = v.k, sat = gLive && base === "sat", flat = !!gLive;
-    ctx = ctxB;
-    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  const cache = { cv: document.createElement("canvas"), x: 0, y: 0, k: 0, w: 0, h: 0, key: "", at: 0 };
+  cache.ctx = cache.cv.getContext("2d");
+  let soft = false, offX = 0, offY = 0, rs = 1;
+  const moving = () => !!(anim || zoomTo || glide || pts.size);
+  function build(key) {
+    const w = Math.ceil(W * 1.5), hgt = Math.ceil(Hh * 1.5), keep = [W, Hh];
+    rs = Math.min(dpr, Math.sqrt(9e6 / (w * hgt)));
+    if (cache.cv.width !== Math.round(w * rs) || cache.cv.height !== Math.round(hgt * rs)) { cache.cv.width = Math.round(w * rs); cache.cv.height = Math.round(hgt * rs); }
+    Object.assign(cache, { x: v.x, y: v.y, k: v.k, w: w, h: hgt, key: key, at: performance.now() });
+    offX = (w - W) / 2;
+    offY = (hgt - Hh) / 2;
+    W = w;
+    Hh = hgt;
+    ctx = cache.ctx;
+    ctx.setTransform(rs, 0, 0, rs, 0, 0);
     ctx.fillStyle = C.land;
     ctx.fillRect(0, 0, W, Hh);
-    const world = () => ctx.setTransform(dpr * k, 0, 0, dpr * k, dpr * (W / 2 - v.x * k), dpr * (Hh / 2 - v.y * k));
-    const aq = byCode.aqua;
-    if (flat) { ctx.fillStyle = sat ? "#1f252d" : "#e8eaed"; ctx.fillRect(0, 0, W, Hh); } else { own(); }
-    function own() {
+    own(v.k);
+    W = keep[0];
+    Hh = keep[1];
+    offX = offY = 0;
+    stats.builds += 1;
+  }
+  function baseMap() {
+    const key = C.land + "|" + C.road + "|" + W + "|" + Hh + "|" + dpr, go = moving();
+    const fit = () => {
+      const ok = cache.key === key && cache.k > 0, s = ok ? v.k / cache.k : 1, exact = ok && Math.abs(Math.log(s)) < 0.002;
+      const left = W / 2 + (cache.x - v.x) * v.k - cache.w * s / 2, top = Hh / 2 + (cache.y - v.y) * v.k - cache.h * s / 2;
+      return { ok: ok, s: exact ? 1 : s, exact: exact, left: left, top: top, cover: ok && left <= 0.5 && top <= 0.5 && left + cache.w * s >= W - 0.5 && top + cache.h * s >= Hh - 0.5 };
+    };
+    let f = fit();
+    const age = performance.now() - cache.at;
+    if (!f.ok || (!go && !(f.exact && f.cover)) || (go && ((!f.cover && age > 110) || (!f.exact && age > 170)))) { build(key); f = fit(); }
+    ctxB.setTransform(1, 0, 0, 1, 0, 0);
+    if (!f.cover) { ctxB.fillStyle = C.land; ctxB.fillRect(0, 0, cvB.width, cvB.height); }
+    ctxB.imageSmoothingEnabled = !f.exact || rs !== dpr;
+    ctxB.drawImage(cache.cv, Math.round(f.left * dpr), Math.round(f.top * dpr), Math.round(cache.w * f.s * dpr), Math.round(cache.h * f.s * dpr));
+    soft = !(f.exact && f.cover);
+  }
+  function own(k) {
+    {
+      const world = () => ctx.setTransform(rs * k, 0, 0, rs * k, rs * (W / 2 - v.x * k), rs * (Hh / 2 - v.y * k));
+      const each = (list, fill) => { for (let i = 0; i < list.length; i += 1) { if (seen(list[i].box, 24)) { if (fill) { ctx.fill(list[i].path); } else { ctx.stroke(list[i].path); } } } };
       world();
       ctx.lineJoin = "round";
       ctx.lineCap = "round";
@@ -1717,35 +1770,32 @@ function viewMap() {
       ctx.stroke(waterPath.stream);
       const wpx = [0, 1, 2, 3, 4, 5].map((g) => Math.max(MINPX[g], [1.6, 4, 6.5, 8.5, 10.5, 13][g] * k));
       if (k > 0.85) {
-        ctx.setLineDash([4 / k, 3 / k]);
         ctx.strokeStyle = C.path;
-        ctx.lineWidth = Math.min(2.2, Math.max(1, wpx[0])) / k;
-        ctx.stroke(roadPath[0]);
-        ctx.setLineDash([]);
+        ctx.lineWidth = Math.min(2, Math.max(1, wpx[0])) / k;
+        each(roadPath[0], false);
       }
-      for (let g = 1; g <= 5; g += 1) {
-        if (g === 1 && k < 0.42) { continue; }
+      const from = k < 0.62 ? 2 : 1;
+      for (let g = from; g <= 5; g += 1) {
         const main = g >= 4, thin = wpx[g] < 2.4;
         ctx.strokeStyle = main ? C["main-edge"] : C["road-edge"];
         ctx.lineWidth = (thin ? Math.max(0.8, wpx[g]) : wpx[g] + 2) / k;
-        ctx.stroke(roadPath[g]);
+        each(roadPath[g], false);
       }
-      for (let g = 1; g <= 5; g += 1) {
+      for (let g = from; g <= 5; g += 1) {
         if (wpx[g] < 2.4 && g < 4) { continue; }
-        if (g === 1 && k < 0.42) { continue; }
         ctx.strokeStyle = g >= 4 ? C.main : C.road;
         ctx.lineWidth = Math.max(1, wpx[g] - (wpx[g] < 2.4 ? 1 : 0)) / k;
-        ctx.stroke(roadPath[g]);
+        each(roadPath[g], false);
       }
       if (k > 0.3) {
         const lift = k > 0.9 ? Math.min(4.5, 1 + k * 0.9) : 0;
-        if (lift) { ctx.save(); ctx.translate(lift * 0.55 / k, lift / k); ctx.fillStyle = C["bld-side"]; ctx.fill(bldPath); ctx.restore(); }
+        if (lift) { ctx.setTransform(rs * k, 0, 0, rs * k, rs * (W / 2 - v.x * k + lift * 0.55), rs * (Hh / 2 - v.y * k + lift)); ctx.fillStyle = C["bld-side"]; each(bldPath, true); world(); }
         ctx.fillStyle = C.bld;
-        ctx.fill(bldPath);
-        if (k > 0.55) { ctx.strokeStyle = C["bld-edge"]; ctx.lineWidth = 1 / k; ctx.stroke(bldPath); }
+        each(bldPath, true);
+        if (k > 0.8) { ctx.strokeStyle = C["bld-edge"]; ctx.lineWidth = 1 / k; each(bldPath, false); }
       }
-      ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-      boxes = marksBoxes();
+      ctx.setTransform(rs, 0, 0, rs, 0, 0);
+      boxes = marksBoxes().map((b) => [b[0] + offX, b[1] + offY, b[2] + offX, b[3] + offY]);
       const placed = {};
       if (k > 0.22) {
         for (let i = 0; i < areas.length; i += 1) {
@@ -1767,6 +1817,11 @@ function viewMap() {
         }
       }
     }
+  }
+  function render() {
+    const t0 = performance.now(), k = v.k, sat = gLive && base === "sat", flat = !!gLive, aq = byCode.aqua;
+    const world = () => ctx.setTransform(dpr * k, 0, 0, dpr * k, dpr * (W / 2 - v.x * k), dpr * (Hh / 2 - v.y * k));
+    if (flat) { ctxB.setTransform(dpr, 0, 0, dpr, 0, 0); ctxB.fillStyle = sat ? "#1f252d" : "#e8eaed"; ctxB.fillRect(0, 0, W, Hh); soft = false; } else { baseMap(); }
     ctx = ctxO;
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
     ctx.clearRect(0, 0, W, Hh);
@@ -1877,6 +1932,7 @@ function viewMap() {
       if (Math.abs(glide.vx) + Math.abs(glide.vy) < 0.3) { glide = null; }
       dirty = true;
     }
+    if (soft && !dirty && !moving()) { dirty = true; }
     if (dirty) {
       dirty = false;
       marksLayout();
